@@ -239,10 +239,15 @@ def terima():
             s.sendall(f"*** {nama} online ***\n".encode())
             pesan_masuk.put(f"[Terhubung ke {ip}]")
             sisa = b""
+            s.settimeout(8)                      # server berdetak tiap 1 detik; 8 detik sepi = putus
+            terakhir_kirim = time.time()
             while hidup:
                 data = s.recv(1024)
                 if not data:
                     break
+                if time.time() - terakhir_kirim > 2:   # balas detak agar WiFi laptop tetap aktif
+                    s.sendall(b"\n")
+                    terakhir_kirim = time.time()
                 sisa += data
                 *baris_baris, sisa = sisa.split(b"\n")
                 for baris in baris_baris:

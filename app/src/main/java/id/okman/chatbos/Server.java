@@ -58,6 +58,31 @@ public class Server {
         new Thread(new Runnable() {
             public void run() { terimaKlien(); }
         }, "server").start();
+        // detak tiap 1 detik: menjaga WiFi HP & laptop tetap "bangun" agar pesan langsung sampai
+        new Thread(new Runnable() {
+            public void run() {
+                byte[] detak = "\n".getBytes(UTF8);
+                while (jalan) {
+                    try { Thread.sleep(1000); } catch (InterruptedException e) { break; }
+                    for (Socket s : klien) tulis(s, detak);
+                    updateJumlah();
+                }
+            }
+        }, "detak").start();
+    }
+
+    /** Tulis ke satu client; kalau gagal, client dianggap putus. */
+    private void tulis(Socket s, byte[] data) {
+        try {
+            synchronized (s) {
+                OutputStream out = s.getOutputStream();
+                out.write(data);
+                out.flush();
+            }
+        } catch (Exception e) {
+            klien.remove(s);
+            try { s.close(); } catch (Exception ignored) { }
+        }
     }
 
     private void terimaKlien() {
@@ -102,15 +127,7 @@ public class Server {
         log("Bos: " + pesan);
         new Thread(new Runnable() {
             public void run() {
-                for (Socket s : klien) {
-                    try {
-                        OutputStream out = s.getOutputStream();
-                        out.write(data);
-                        out.flush();
-                    } catch (Exception e) {
-                        klien.remove(s);
-                    }
-                }
+                for (Socket s : klien) tulis(s, data);
                 updateJumlah();
             }
         }).start();

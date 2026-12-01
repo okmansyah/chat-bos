@@ -5,7 +5,7 @@ Server : python chat.py server
 Client : python chat.py <IP_SERVER> <nama>
 Keluar : ketik /keluar
 """
-import os, socket, sys, threading
+import os, socket, sys, threading, time
 
 PORT = 5000
 
@@ -25,7 +25,9 @@ def server():
                 data = b""
             if not data:
                 break
-            print(data.decode(errors="ignore").strip())
+            teks = data.decode(errors="ignore").strip()
+            if teks:                       # abaikan detak (baris kosong)
+                print(teks)
             for k in list(klien):          # kirim ke semua klien lain
                 if k is not c:
                     try: k.sendall(data)
@@ -41,6 +43,14 @@ def server():
             threading.Thread(target=tangani, args=(c,), daemon=True).start()
 
     threading.Thread(target=terima_klien, daemon=True).start()
+
+    def detak():                           # tiap 1 detik, jaga WiFi tetap aktif
+        while True:
+            time.sleep(1)
+            for k in list(klien):
+                try: k.sendall(b"\n")
+                except OSError: pass
+    threading.Thread(target=detak, daemon=True).start()
     print("Ketik pesan untuk semua client, Enter untuk kirim.")
     while True:                            # bos mengetik di sini
         pesan = input()
