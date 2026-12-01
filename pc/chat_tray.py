@@ -64,8 +64,28 @@ def simpan_config(ip, nama):
     except OSError:
         pass
 
+LOG = os.path.join(FOLDER, "chat_error.log")
+
+def catat(teks):
+    try:
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + teks + "\n")
+    except OSError:
+        pass
+
+def catat_error():
+    import traceback
+    catat(traceback.format_exc())
+
+# error tak terduga di mana pun ikut dicatat (supaya tahu kenapa aplikasi tertutup)
+sys.excepthook = lambda t, v, tb: catat("CRASH " + "".join(__import__("traceback").format_exception(t, v, tb)))
+threading.excepthook = lambda a: catat("CRASH thread " + "".join(
+    __import__("traceback").format_exception(a.exc_type, a.exc_value, a.exc_traceback)))
+
 root = tk.Tk()
 root.withdraw()
+root.report_callback_exception = lambda t, v, tb: catat("CRASH tk " + "".join(
+    __import__("traceback").format_exception(t, v, tb)))
 ip, nama = baca_config()
 ip = ip or (sys.argv[1] if len(sys.argv) > 1 else "")
 nama = nama or (sys.argv[2] if len(sys.argv) > 2 else "") or \
@@ -254,8 +274,10 @@ def terima():
                     teks = baris.decode(errors="ignore").strip()
                     if teks.startswith("Bos:"):      # hanya pesan dari server
                         pesan_masuk.put(teks)
-        except OSError:
-            pass
+        except OSError as e:
+            if hidup: catat(f"putus dari {ip}: {e!r}")
+        else:
+            if hidup: catat(f"putus dari {ip}: server menutup koneksi")
         try: s.close()
         except OSError: pass
         while hidup:                             # sambung ulang
@@ -270,16 +292,6 @@ def terima():
                 continue
 
 hitung = 0
-LOG = os.path.join(FOLDER, "chat_error.log")
-
-def catat_error():
-    import traceback
-    try:
-        with open(LOG, "a", encoding="utf-8") as f:
-            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + traceback.format_exc() + "\n")
-    except OSError:
-        pass
-
 def putaran():
     try:
         langkah()
@@ -315,4 +327,9 @@ threading.Thread(target=terima, daemon=True).start()
 ikon.run_detached()
 taruh_mini()
 putaran()
-root.mainloop()
+try:
+    root.mainloop()
+except Exception:
+    catat_error()
+if hidup:
+    catat("aplikasi berhenti tanpa menu Keluar")
