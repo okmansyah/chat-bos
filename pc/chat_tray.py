@@ -121,7 +121,7 @@ tip_label = tk.Label(tip, bg="#333", fg="white", font=("Segoe UI", 8), padx=6, p
 tip_label.pack()
 
 def tip_muncul(_=None):
-    tip_label.config(text=status)
+    tip_label.config(text=f"{status}  •  {jumlah_pesan[0]} pesan diterima")
     tip.update_idletasks()
     x = mini.winfo_rootx() + mini.winfo_width() - tip.winfo_reqwidth()
     y = mini.winfo_rooty() - tip.winfo_reqheight() - 4
@@ -187,7 +187,6 @@ def tampilkan():
     root.lift()
 
 def buka_tutup():
-    ikon.icon = IKON_BIASA
     root.withdraw() if terlihat() else tampilkan()
 
 for w in (mini, label, label2):
@@ -281,18 +280,18 @@ def putaran():
         langkah()
     except Exception:
         catat_error()
-    try:
-        if root.winfo_exists():
-            root.after(50, putaran)
-    except tk.TclError:
-        pass
+    if hidup:
+        try: root.after(50, putaran)
+        except tk.TclError: pass
+
+jumlah_pesan = [0]
 
 def langkah():
     global hitung, status
     while not perintah.empty():
         perintah.get()()
-    if not root.winfo_exists():
-        return
+        if not hidup:                   # sudah keluar
+            return
     while not pesan_masuk.empty():
         teks = pesan_masuk.get()
         if teks.startswith("["):            # pesan status, bukan chat
@@ -301,8 +300,7 @@ def langkah():
             mini.configure(highlightbackground=warna, highlightcolor=warna)   # merah = terputus
             continue
         tampil(teks)
-        try: ikon.icon = IKON_PESAN
-        except Exception: catat_error()
+        jumlah_pesan[0] += 1
     hitung += 1
     if hitung % 10 == 0:                    # jaga strip tetap di atas taskbar
         mini.attributes("-topmost", True)
