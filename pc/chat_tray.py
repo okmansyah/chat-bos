@@ -261,10 +261,20 @@ def terima():
             sisa = b""
             s.settimeout(8)                      # server berdetak tiap 1 detik; 8 detik sepi = putus
             terakhir_kirim = time.time()
+            ada_detak = False                    # server lama (tanpa detak) tetap didukung
             while hidup:
-                data = s.recv(1024)
+                try:
+                    data = s.recv(1024)
+                except socket.timeout:
+                    if ada_detak:
+                        raise                    # server berdetak tapi diam 8 detik = putus
+                    s.sendall(b"\n")             # server lama: cek koneksi dengan kirim detak
+                    terakhir_kirim = time.time()
+                    continue
                 if not data:
                     break
+                if b"\n" in data and not data.strip():
+                    ada_detak = True
                 if time.time() - terakhir_kirim > 2:   # balas detak agar WiFi laptop tetap aktif
                     s.sendall(b"\n")
                     terakhir_kirim = time.time()
