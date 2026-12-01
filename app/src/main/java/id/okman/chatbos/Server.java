@@ -67,6 +67,7 @@ public class Server {
             log("Server jalan di port " + PORT);
             while (jalan) {
                 final Socket s = server.accept();
+                try { s.setTcpNoDelay(true); s.setKeepAlive(true); } catch (Exception ignored) { }
                 klien.add(s);
                 log("[+] " + s.getInetAddress().getHostAddress() + " bergabung");
                 updateJumlah();

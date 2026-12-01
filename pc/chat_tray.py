@@ -17,8 +17,7 @@ from PIL import Image, ImageDraw
 
 PORT = 5000
 LEBAR, TINGGI = 280, 300      # jendela riwayat
-MINI_LEBAR = 55               # lebar strip minimum
-MAKS_LEBAR = 320              # lebar strip maksimum (pesan lama yang tidak muat dibuang)
+MINI_LEBAR = 55               # lebar strip (tetap); pesan lama bergeser ke kiri lalu terpotong
 GESER = 310                   # jarak strip dari tepi kanan layar (perbesar kalau menutupi ikon tray)
 WARNA = "#371b12"             # latar strip = warna taskbar (diambil dari tangkapan layar)
 BINGKAI = "#000000"           # warna bingkai
@@ -108,6 +107,7 @@ label = tk.Label(mini, text="", bg=WARNA, fg="#ffffff", font=HURUF, anchor="e", 
 label.pack(expand=True, fill="both", padx=3)
 label2 = tk.Label(mini, text="", bg=WARNA, fg="#ffffff", font=HURUF, anchor="e", justify="left")
 label2.pack(expand=True, fill="both", padx=3)
+mini.pack_propagate(False)        # ukuran strip tetap, teks yang kepanjangan terpotong di kiri
 daftar = []                       # [(atas, bawah), ...] dari lama ke baru
 posisi = {"x_kanan": 0, "y": 0, "tinggi": 44}
 
@@ -165,15 +165,11 @@ def tampil(teks):
     isi = teks[4:].strip() if teks.startswith("Bos:") else teks
     a, _, b = isi.partition(" ")
     daftar.append((a, b.strip()))
-    while True:                               # buang pesan tertua kalau tidak muat
-        atas, bawah = susun(daftar)
-        lebar = max(HURUF.measure(atas), HURUF.measure(bawah)) + 10
-        if lebar <= MAKS_LEBAR or len(daftar) == 1:
-            break
-        daftar.pop(0)
-    label.config(text=atas)
-    label2.config(text=bawah)
-    atur_lebar(max(MINI_LEBAR, min(lebar, MAKS_LEBAR)))
+    del daftar[:-20]                          # simpan 20 pesan terakhir saja
+    atas, bawah = susun(daftar)
+    w = max(len(atas), len(bawah))            # rata kanan: pesan terbaru di ujung kanan
+    label.config(text=atas.ljust(w))
+    label2.config(text=bawah.ljust(w))
 
 def terlihat():
     return root.state() != "withdrawn"
@@ -240,6 +236,7 @@ def terima():
     while hidup:
         try:
             keepalive(s)
+            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             s.sendall(f"*** {nama} online ***\n".encode())
             pesan_masuk.put(f"[Terhubung ke {ip}]")
             sisa = b""
@@ -286,7 +283,7 @@ def putaran():
         catat_error()
     try:
         if root.winfo_exists():
-            root.after(100, putaran)
+            root.after(50, putaran)
     except tk.TclError:
         pass
 
