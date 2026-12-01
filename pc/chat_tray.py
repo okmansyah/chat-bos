@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
-"""Client tampilan saja — strip kecil di taskbar menampilkan pesan dari Bos (server).
+"""Chat Bos — client laptop (strip kecil di taskbar menampilkan pesan dari HP Bos).
 
-- Strip di taskbar (dekat ikon baterai/jam): pesan terakhir dari server
-- Klik strip         : buka / tutup riwayat pesan
-- Ikon tray          : klik kanan -> Keluar
-- Atur posisi strip  : GESER (jarak dari tepi kanan layar)
+Memakai MQTT (protokol pesan yang sudah terbukti stabil untuk IoT/HP):
+- Laptop ini menjalankan broker MQTT kecil (amqtt) di port 1883 = "kantor pos".
+- APK di HP mengirim pesan ke laptop ini; client di sini berlangganan pesan itu
+  (paho-mqtt, otomatis sambung ulang + pesan yang terlewat dikirim ulang, QoS 1).
+- Laptop lain cukup "Ganti IP server" ke IP laptop yang ini.
 
-Perlu  : pip install pystray pillow
-Jalankan: python chat_tray.py [IP] [nama]
+Perlu  : pip install pystray pillow paho-mqtt amqtt
 """
-import os, socket, sys, threading, time, queue
+import os, re, socket, sys, threading, time, queue
 import tkinter as tk
 from tkinter import simpledialog, messagebox
 import pystray
 from PIL import Image, ImageDraw
+import paho.mqtt.client as mqtt
 
-PORT = 5000
+MQTT_PORT = 1883
+TOPIK = "chatbos/pesan"
 LEBAR, TINGGI = 280, 300      # jendela riwayat
 MINI_LEBAR = 55               # lebar strip (tetap); pesan lama bergeser ke kiri lalu terpotong
 GESER = 310                   # jarak strip dari tepi kanan layar (perbesar kalau menutupi ikon tray)
@@ -49,7 +51,7 @@ def area_kerja(root):
 # IP & nama disimpan di chat_config.txt (baris 1 = IP, baris 2 = nama)
 FROZEN = getattr(sys, "frozen", False)          # True kalau jalan sebagai .exe
 FOLDER = os.path.dirname(sys.executable if FROZEN else os.path.abspath(__file__))
-CONFIG = os.path.join(FOLDER, "chat_config.txt")
+CONFIG = os.path.join(FOLDER, "chatbos_mqtt.txt")   # file baru: abaikan IP HP versi lama
 
 def baca_config():
     try:
@@ -87,22 +89,20 @@ root.withdraw()
 root.report_callback_exception = lambda t, v, tb: catat("CRASH tk " + "".join(
     __import__("traceback").format_exception(t, v, tb)))
 ip, nama = baca_config()
-ip = ip or (sys.argv[1] if len(sys.argv) > 1 else "")
-nama = nama or (sys.argv[2] if len(sys.argv) > 2 else "") or \
-       (simpledialog.askstring("Chat", "Nama Anda:") or "Anonim")
-if not ip:
-    ip = simpledialog.askstring("Chat", "IP server:", initialvalue="192.168.0.")
-while True:                              # gagal terhubung -> minta IP baru
-    if not ip:
-        sys.exit()
-    try:
-        sock = socket.create_connection((ip, PORT), timeout=5)
-        sock.settimeout(None)
-        break
-    except OSError:
-        ip = simpledialog.askstring("Chat", f"Gagal terhubung ke {ip}.\nMasukkan IP server yang baru:",
-                                    initialvalue=ip)
+ip = ip or "127.0.0.1"                    # default: broker di laptop ini sendiri
+nama = nama or (simpledialog.askstring("Chat Bos", "Nama laptop ini:") or socket.gethostname())
 simpan_config(ip, nama)
+
+def ip_laptop():
+    """IP WiFi laptop ini — diisi di APK HP."""
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("10.255.255.255", 1))     # tidak benar-benar mengirim data
+        alamat = s.getsockname()[0]
+        s.close()
+        return alamat
+    except OSError:
+        return "?"
 
 # ---------- Jendela riwayat (tersembunyi) ----------
 root.title("Pesan dari Bos")
@@ -132,7 +132,7 @@ daftar = []                       # [(atas, bawah), ...] dari lama ke baru
 posisi = {"x_kanan": 0, "y": 0, "tinggi": 44}
 
 # ---------- Status koneksi: hanya muncul saat kursor di atas strip ----------
-status = f"Terhubung ke {ip}"
+status = "Menyambung ..."
 tip = tk.Toplevel(root)
 tip.overrideredirect(True)
 tip.attributes("-topmost", True)
@@ -141,7 +141,7 @@ tip_label = tk.Label(tip, bg="#333", fg="white", font=("Segoe UI", 8), padx=6, p
 tip_label.pack()
 
 def tip_muncul(_=None):
-    tip_label.config(text=f"{status}  •  {jumlah_pesan[0]} pesan diterima")
+    tip_label.config(text=f"{status}  •  {jumlah_pesan[0]} pesan  •  IP laptop ini: {ip_laptop()}")
     tip.update_idletasks()
     x = mini.winfo_rootx() + mini.winfo_width() - tip.winfo_reqwidth()
     y = mini.winfo_rooty() - tip.winfo_reqheight() - 4
@@ -213,105 +213,92 @@ for w in (mini, label, label2):
     w.bind("<Button-1>", lambda e: buka_tutup())
 
 hidup = True
+pesan_masuk = queue.Queue()
 
-def tutup_sock():
-    try: sock.close()
-    except OSError: pass
+# ---------- Broker MQTT di laptop ini (amqtt) ----------
+def jalankan_broker():
+    try:
+        import asyncio
+        from amqtt.broker import Broker
+        cfg = {"listeners": {"default": {"type": "tcp", "bind": f"0.0.0.0:{MQTT_PORT}"}},
+               "plugins": {"amqtt.plugins.authentication.AnonymousAuthPlugin": {"allow_anonymous": True}}}
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        broker = Broker(cfg, loop=loop)
+        loop.run_until_complete(broker.start())
+        loop.run_forever()
+    except Exception:
+        catat("broker tidak jalan (port 1883 sudah dipakai?)")
+        catat_error()
+
+# ---------- Client MQTT (paho) ----------
+POLA_ID = re.compile(r"^(\w+)\.(\d+)\|(.*)$", re.S)   # "sesi.nomor|isi" dari APK
+terakhir = ["", 0]
+mq = None
+
+def on_connect(c, u, flags, rc, props=None):
+    if rc == 0:
+        c.subscribe(TOPIK, qos=1)
+        pesan_masuk.put(f"[Terhubung ke {ip}]")
+    else:
+        pesan_masuk.put(f"[Ditolak server {ip}: {rc}]")
+
+def on_disconnect(c, u, flags, rc, props=None):
+    if hidup:
+        pesan_masuk.put(f"[Terputus — menyambung ulang ke {ip} ...]")
+        catat(f"putus dari {ip}: {rc}")
+
+def on_message(c, u, m):
+    teks = m.payload.decode("utf-8", "ignore").strip()
+    hit = POLA_ID.match(teks)
+    if hit:                                   # lewati pesan dobel (QoS 1 bisa kirim ulang)
+        sesi, nomor, teks = hit.group(1), int(hit.group(2)), hit.group(3).strip()
+        if sesi == terakhir[0] and nomor <= terakhir[1]:
+            return
+        terakhir[:] = [sesi, nomor]
+    if teks:
+        pesan_masuk.put("Bos: " + teks)
+
+def sambung():
+    """Buat client baru ke IP sekarang; paho menyambung ulang sendiri bila putus."""
+    global mq
+    if mq is not None:
+        try: mq.loop_stop(); mq.disconnect()
+        except Exception: pass
+    pid = re.sub(r"\W", "", f"chatbos-{socket.gethostname()}-{nama}")[:60]
+    mq = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=pid, clean_session=False)
+    mq.on_connect, mq.on_disconnect, mq.on_message = on_connect, on_disconnect, on_message
+    mq.reconnect_delay_set(min_delay=1, max_delay=5)
+    mq.connect_async(ip, MQTT_PORT, keepalive=15)
+    mq.loop_start()
 
 def keluar():
     global hidup
     hidup = False
     ikon.stop()
-    tutup_sock()
+    try: mq.loop_stop(); mq.disconnect()
+    except Exception: pass
     root.destroy()
 
 def ganti_ip():
     global ip
-    baru = simpledialog.askstring("Chat", "IP server baru:", initialvalue=ip)
+    baru = simpledialog.askstring("Chat Bos",
+        "IP laptop server\n(127.0.0.1 kalau laptop ini sendiri servernya):", initialvalue=ip)
     if baru and baru.strip() != ip:
         ip = baru.strip()
         simpan_config(ip, nama)
-        tutup_sock()                     # koneksi lama diputus, otomatis sambung ke IP baru
+        sambung()
+
+def info_ip():
+    messagebox.showinfo("Chat Bos", f"IP laptop ini: {ip_laptop()}\nPort: {MQTT_PORT}\n\nIsi IP ini di aplikasi HP.")
 
 perintah = queue.Queue()
-ikon = pystray.Icon("chat", IKON_BIASA, f"Chat - {nama}", menu=pystray.Menu(
+ikon = pystray.Icon("chat", IKON_BIASA, f"Chat Bos - {nama}", menu=pystray.Menu(
     pystray.MenuItem("Buka / tutup riwayat", lambda: perintah.put(buka_tutup), default=True),
+    pystray.MenuItem("Lihat IP laptop ini", lambda: perintah.put(info_ip)),
     pystray.MenuItem("Ganti IP server", lambda: perintah.put(ganti_ip)),
     pystray.MenuItem("Keluar", lambda: perintah.put(keluar)),
 ))
-
-# ---------- Terima pesan ----------
-pesan_masuk = queue.Queue()
-def keepalive(s):
-    """Deteksi cepat kalau HP/WiFi mati (Windows: cek tiap 10 detik)."""
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-    try: s.ioctl(socket.SIO_KEEPALIVE_VALS, (1, 10000, 3000))
-    except (AttributeError, OSError): pass
-
-import re
-POLA_BOS = re.compile(r"^Bos(?:#(\w+)\.(\d+))?:\s*(.*)$")
-terima_terakhir = ["", 0]                 # [sesi server, nomor pesan terakhir]
-
-def terima():
-    """Terima pesan; kalau terputus, coba sambung lagi tiap 3 detik selamanya."""
-    global sock
-    s = sock
-    while hidup:
-        try:
-            keepalive(s)
-            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            s.sendall(f"*** {nama} online ***\n".encode())
-            pesan_masuk.put(f"[Terhubung ke {ip}]")
-            sisa = b""
-            s.settimeout(8)                      # server berdetak tiap 1 detik; 8 detik sepi = putus
-            terakhir_kirim = time.time()
-            ada_detak = False                    # server lama (tanpa detak) tetap didukung
-            while hidup:
-                try:
-                    data = s.recv(1024)
-                except socket.timeout:
-                    if ada_detak:
-                        raise                    # server berdetak tapi diam 8 detik = putus
-                    s.sendall(b"\n")             # server lama: cek koneksi dengan kirim detak
-                    terakhir_kirim = time.time()
-                    continue
-                if not data:
-                    break
-                if b"\n" in data and not data.strip():
-                    ada_detak = True
-                if time.time() - terakhir_kirim > 2:   # balas detak agar WiFi laptop tetap aktif
-                    s.sendall(b"\n")
-                    terakhir_kirim = time.time()
-                sisa += data
-                *baris_baris, sisa = sisa.split(b"\n")
-                for baris in baris_baris:
-                    teks = baris.decode(errors="ignore").strip()
-                    m = POLA_BOS.match(teks)          # hanya pesan dari server
-                    if not m:
-                        continue
-                    sesi, nomor, isi = m.group(1), m.group(2), m.group(3)
-                    if nomor:                         # pesan bernomor: lewati yang sudah tampil
-                        nomor = int(nomor)
-                        if sesi == terima_terakhir[0] and nomor <= terima_terakhir[1]:
-                            continue
-                        terima_terakhir[:] = [sesi, nomor]
-                    pesan_masuk.put("Bos: " + isi)
-        except OSError as e:
-            if hidup: catat(f"putus dari {ip}: {e!r}")
-        else:
-            if hidup: catat(f"putus dari {ip}: server menutup koneksi")
-        try: s.close()
-        except OSError: pass
-        while hidup:                             # sambung ulang
-            pesan_masuk.put(f"[Terputus — mencoba sambung ke {ip} ...]")
-            time.sleep(3)
-            try:
-                s = socket.create_connection((ip, PORT), timeout=5)
-                s.settimeout(None)
-                sock = s
-                break
-            except OSError:
-                continue
 
 hitung = 0
 def putaran():
@@ -345,7 +332,9 @@ def langkah():
         mini.attributes("-topmost", True)
         mini.lift()
 
-threading.Thread(target=terima, daemon=True).start()
+threading.Thread(target=jalankan_broker, daemon=True).start()
+time.sleep(1)                             # beri waktu broker menyala
+sambung()
 ikon.run_detached()
 taruh_mini()
 putaran()
