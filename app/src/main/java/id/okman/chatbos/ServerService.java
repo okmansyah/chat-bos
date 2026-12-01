@@ -51,8 +51,7 @@ public class ServerService extends Service {
         }
         if (wifiLock == null) {        // cegah WiFi HP tidur saat layar mati
             WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
-            int mode = Build.VERSION.SDK_INT >= 29 ? 4 /* FULL_LOW_LATENCY */ : 3 /* FULL_HIGH_PERF */;
-            wifiLock = wm.createWifiLock(mode, "chatbos:wifi");
+            wifiLock = wm.createWifiLock(3 /* FULL_HIGH_PERF: matikan hemat daya WiFi */, "chatbos:wifi");
             wifiLock.acquire();
         }
         Server.get().mulai();

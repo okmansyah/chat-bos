@@ -27,6 +27,10 @@ public class Server {
 
     private final List<Socket> klien = new CopyOnWriteArrayList<>();
     private final StringBuilder riwayat = new StringBuilder();
+    // pesan bernomor "Bos#sesi.n: isi" — client yang sempat putus menerima ulang pesan yang terlewat
+    private final String sesi = Long.toString(System.currentTimeMillis() / 1000 % 100000);
+    private final java.util.LinkedList<String> terakhir = new java.util.LinkedList<>();
+    private int nomor = 0;
     private volatile Listener listener;
     private ServerSocket server;
     private boolean jalan;
@@ -93,6 +97,9 @@ public class Server {
             while (jalan) {
                 final Socket s = server.accept();
                 try { s.setTcpNoDelay(true); s.setKeepAlive(true); } catch (Exception ignored) { }
+                synchronized (terakhir) {          // kirim ulang 10 pesan terakhir
+                    for (String b : terakhir) tulis(s, b.getBytes(UTF8));
+                }
                 klien.add(s);
                 log("[+] " + s.getInetAddress().getHostAddress() + " bergabung");
                 updateJumlah();
@@ -123,7 +130,14 @@ public class Server {
 
     /** Kirim "Bos: pesan" ke semua client (dijalankan di thread terpisah). */
     public void kirim(final String pesan) {
-        final byte[] data = ("Bos: " + pesan + "\n").getBytes(UTF8);
+        final byte[] data;
+        synchronized (terakhir) {
+            nomor++;
+            String baris = "Bos#" + sesi + "." + nomor + ": " + pesan + "\n";
+            terakhir.add(baris);
+            while (terakhir.size() > 10) terakhir.removeFirst();
+            data = baris.getBytes(UTF8);
+        }
         log("Bos: " + pesan);
         new Thread(new Runnable() {
             public void run() {

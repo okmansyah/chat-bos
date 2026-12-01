@@ -54,7 +54,7 @@ public class MainActivity extends Activity implements Server.Listener {
         akar.setBackgroundColor(GELAP);
         akar.setPadding(p, p, p, p);
 
-        TextView judul = teks("Chat Bos • Server", 22, Color.WHITE, true);
+        TextView judul = teks("Chat Bos • Server  v" + versi(), 22, Color.WHITE, true);
         akar.addView(judul);
 
         // kotak IP besar + tombol salin (untuk diketik di client laptop)
@@ -236,6 +236,11 @@ public class MainActivity extends Activity implements Server.Listener {
         t.setTextColor(warna);
         if (tebal) t.setTypeface(Typeface.DEFAULT_BOLD);
         return t;
+    }
+
+    private String versi() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (Exception e) { return "?"; }
     }
 
     private int dp(int v) {

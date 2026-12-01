@@ -248,6 +248,10 @@ def keepalive(s):
     try: s.ioctl(socket.SIO_KEEPALIVE_VALS, (1, 10000, 3000))
     except (AttributeError, OSError): pass
 
+import re
+POLA_BOS = re.compile(r"^Bos(?:#(\w+)\.(\d+))?:\s*(.*)$")
+terima_terakhir = ["", 0]                 # [sesi server, nomor pesan terakhir]
+
 def terima():
     """Terima pesan; kalau terputus, coba sambung lagi tiap 3 detik selamanya."""
     global sock
@@ -282,8 +286,16 @@ def terima():
                 *baris_baris, sisa = sisa.split(b"\n")
                 for baris in baris_baris:
                     teks = baris.decode(errors="ignore").strip()
-                    if teks.startswith("Bos:"):      # hanya pesan dari server
-                        pesan_masuk.put(teks)
+                    m = POLA_BOS.match(teks)          # hanya pesan dari server
+                    if not m:
+                        continue
+                    sesi, nomor, isi = m.group(1), m.group(2), m.group(3)
+                    if nomor:                         # pesan bernomor: lewati yang sudah tampil
+                        nomor = int(nomor)
+                        if sesi == terima_terakhir[0] and nomor <= terima_terakhir[1]:
+                            continue
+                        terima_terakhir[:] = [sesi, nomor]
+                    pesan_masuk.put("Bos: " + isi)
         except OSError as e:
             if hidup: catat(f"putus dari {ip}: {e!r}")
         else:
