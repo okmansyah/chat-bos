@@ -9,7 +9,7 @@
 Perlu  : pip install pystray pillow
 Jalankan: python chat_tray.py [IP] [nama]
 """
-import os, socket, subprocess, sys, threading, queue
+import os, socket, sys, threading, time, queue
 import tkinter as tk
 from tkinter import simpledialog, messagebox
 import pystray
@@ -170,18 +170,26 @@ def buka_tutup():
 for w in (mini, label, label2):
     w.bind("<Button-1>", lambda e: buka_tutup())
 
-def keluar():
-    ikon.stop()
+hidup = True
+
+def tutup_sock():
     try: sock.close()
     except OSError: pass
+
+def keluar():
+    global hidup
+    hidup = False
+    ikon.stop()
+    tutup_sock()
     root.destroy()
 
 def ganti_ip():
+    global ip
     baru = simpledialog.askstring("Chat", "IP server baru:", initialvalue=ip)
     if baru and baru.strip() != ip:
-        simpan_config(baru.strip(), nama)
-        subprocess.Popen([sys.executable] if FROZEN else [sys.executable, os.path.abspath(__file__)])
-        keluar()
+        ip = baru.strip()
+        simpan_config(ip, nama)
+        tutup_sock()                     # koneksi lama diputus, otomatis sambung ke IP baru
 
 perintah = queue.Queue()
 ikon = pystray.Icon("chat", IKON_BIASA, f"Chat - {nama}", menu=pystray.Menu(
@@ -192,18 +200,46 @@ ikon = pystray.Icon("chat", IKON_BIASA, f"Chat - {nama}", menu=pystray.Menu(
 
 # ---------- Terima pesan ----------
 pesan_masuk = queue.Queue()
+def keepalive(s):
+    """Deteksi cepat kalau HP/WiFi mati (Windows: cek tiap 10 detik)."""
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    try: s.ioctl(socket.SIO_KEEPALIVE_VALS, (1, 10000, 3000))
+    except (AttributeError, OSError): pass
+
 def terima():
-    while True:
+    """Terima pesan; kalau terputus, coba sambung lagi tiap 3 detik selamanya."""
+    global sock
+    s = sock
+    while hidup:
         try:
-            data = sock.recv(1024)
+            keepalive(s)
+            s.sendall(f"*** {nama} online ***\n".encode())
+            pesan_masuk.put(f"[Terhubung ke {ip}]")
+            sisa = b""
+            while hidup:
+                data = s.recv(1024)
+                if not data:
+                    break
+                sisa += data
+                *baris_baris, sisa = sisa.split(b"\n")
+                for baris in baris_baris:
+                    teks = baris.decode(errors="ignore").strip()
+                    if teks.startswith("Bos:"):      # hanya pesan dari server
+                        pesan_masuk.put(teks)
         except OSError:
-            data = b""
-        if not data:
-            pesan_masuk.put("[koneksi terputus]")
-            break
-        for baris in data.decode(errors="ignore").splitlines():
-            if baris.startswith("Bos:") or baris.startswith("["):   # hanya pesan dari server
-                pesan_masuk.put(baris)
+            pass
+        try: s.close()
+        except OSError: pass
+        while hidup:                             # sambung ulang
+            pesan_masuk.put(f"[Terputus — mencoba sambung ke {ip} ...]")
+            time.sleep(3)
+            try:
+                s = socket.create_connection((ip, PORT), timeout=5)
+                s.settimeout(None)
+                sock = s
+                break
+            except OSError:
+                continue
 
 hitung = 0
 def putaran():
@@ -216,6 +252,8 @@ def putaran():
         teks = pesan_masuk.get()
         if teks.startswith("["):            # pesan status, bukan chat
             status = teks.strip("[]")
+            warna = BINGKAI if status.startswith("Terhubung") else "#e53935"
+            mini.configure(highlightbackground=warna, highlightcolor=warna)   # merah = terputus
             continue
         tampil(teks)
         ikon.icon = IKON_PESAN
@@ -226,7 +264,6 @@ def putaran():
     root.after(100, putaran)
 
 threading.Thread(target=terima, daemon=True).start()
-sock.sendall(f"*** {nama} online ***\n".encode())
 ikon.run_detached()
 taruh_mini()
 putaran()

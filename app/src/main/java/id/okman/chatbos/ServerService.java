@@ -10,11 +10,13 @@ import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.net.wifi.WifiManager;
 
 /** Menjaga server tetap hidup walau aplikasi di latar belakang (notifikasi tetap). */
 public class ServerService extends Service {
     private static final String KANAL = "chatbos";
     private PowerManager.WakeLock wakeLock;
+    private WifiManager.WifiLock wifiLock;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -47,6 +49,12 @@ public class ServerService extends Service {
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "chatbos:server");
             wakeLock.acquire();
         }
+        if (wifiLock == null) {        // cegah WiFi HP tidur saat layar mati
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            int mode = Build.VERSION.SDK_INT >= 29 ? 4 /* FULL_LOW_LATENCY */ : 3 /* FULL_HIGH_PERF */;
+            wifiLock = wm.createWifiLock(mode, "chatbos:wifi");
+            wifiLock.acquire();
+        }
         Server.get().mulai();
         return START_STICKY;
     }
@@ -55,6 +63,7 @@ public class ServerService extends Service {
     public void onDestroy() {
         Server.get().berhenti();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
         super.onDestroy();
     }
 
