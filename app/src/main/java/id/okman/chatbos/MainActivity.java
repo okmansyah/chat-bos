@@ -57,9 +57,37 @@ public class MainActivity extends Activity implements Server.Listener {
         TextView judul = teks("Chat Bos • Server", 22, Color.WHITE, true);
         akar.addView(judul);
 
-        teksIp = teks("IP: -", 18, Color.parseColor("#90caf9"), true);
-        teksIp.setPadding(0, dp(8), 0, 0);
-        akar.addView(teksIp);
+        // kotak IP besar + tombol salin (untuk diketik di client laptop)
+        LinearLayout kotakIp = new LinearLayout(this);
+        kotakIp.setOrientation(LinearLayout.HORIZONTAL);
+        kotakIp.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable latarIp = new GradientDrawable();
+        latarIp.setColor(Color.parseColor("#0d47a1"));
+        latarIp.setCornerRadius(dp(10));
+        kotakIp.setBackground(latarIp);
+        kotakIp.setPadding(dp(12), dp(10), dp(8), dp(10));
+
+        LinearLayout kolomIp = new LinearLayout(this);
+        kolomIp.setOrientation(LinearLayout.VERTICAL);
+        kolomIp.addView(teks("IP server (isi di client laptop):", 12, Color.parseColor("#bbdefb"), false));
+        teksIp = teks("-", 30, Color.WHITE, true);
+        teksIp.setTextIsSelectable(true);
+        kolomIp.addView(teksIp);
+        kotakIp.addView(kolomIp, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        Button salin = new Button(this);
+        salin.setText("Salin");
+        salin.setTextColor(Color.WHITE);
+        salin.setBackgroundColor(BIRU);
+        salin.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { salinIp(); }
+        });
+        kotakIp.addView(salin);
+
+        LinearLayout.LayoutParams lpIp = new LinearLayout.LayoutParams(-1, -2);
+        lpIp.topMargin = dp(10);
+        lpIp.bottomMargin = dp(6);
+        akar.addView(kotakIp, lpIp);
 
         teksKlien = teks("Client terhubung: 0", 14, Color.parseColor("#bbbbbb"), false);
         akar.addView(teksKlien);
@@ -127,6 +155,15 @@ public class MainActivity extends Activity implements Server.Listener {
         return akar;
     }
 
+    private void salinIp() {
+        String ip = ipHp();
+        teksIp.setText(ip);
+        android.content.ClipboardManager cm =
+                (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("IP", ip));
+        android.widget.Toast.makeText(this, "IP " + ip + " disalin", android.widget.Toast.LENGTH_SHORT).show();
+    }
+
     private void kirim() {
         String s = input.getText().toString().trim();
         if (s.length() == 0) return;
@@ -137,7 +174,7 @@ public class MainActivity extends Activity implements Server.Listener {
     @Override
     protected void onResume() {
         super.onResume();
-        teksIp.setText("IP HP: " + ipHp() + "   (port " + Server.PORT + ")");
+        teksIp.setText(ipHp());
         teksLog.setText(Server.get().getRiwayat());
         gulirBawah();
         Server.get().setListener(this);
