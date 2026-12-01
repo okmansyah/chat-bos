@@ -17,7 +17,8 @@ from PIL import Image, ImageDraw
 
 PORT = 5000
 LEBAR, TINGGI = 280, 300      # jendela riwayat
-MINI_LEBAR = 55               # lebar strip
+MINI_LEBAR = 55               # lebar strip minimum
+MAKS_LEBAR = 320              # lebar strip maksimum (pesan lama yang tidak muat dibuang)
 GESER = 310                   # jarak strip dari tepi kanan layar (perbesar kalau menutupi ikon tray)
 WARNA = "#371b12"             # latar strip = warna taskbar (diambil dari tangkapan layar)
 BINGKAI = "#000000"           # warna bingkai
@@ -99,11 +100,16 @@ mini.overrideredirect(True)
 mini.attributes("-topmost", True)
 mini.configure(bg=WARNA, cursor="hand2", highlightthickness=1,
                highlightbackground=BINGKAI, highlightcolor=BINGKAI)
-# dua baris: kata pertama di atas, sisanya di bawah (contoh "utara 150")
-label = tk.Label(mini, text="", bg=WARNA, fg="#ffffff", font=("Segoe UI", 9, "bold"))
-label.pack(expand=True, fill="both")
-label2 = tk.Label(mini, text="", bg=WARNA, fg="#ffffff", font=("Segoe UI", 9, "bold"))
-label2.pack(expand=True, fill="both")
+# dua baris: kata pertama di atas, sisanya di bawah (contoh "utara 150").
+# Pesan baru di kanan, pesan lama bergeser ke kiri (huruf rata, jarak 1 spasi).
+import tkinter.font as tkfont
+HURUF = tkfont.Font(root=root, family="Consolas", size=9, weight="bold")
+label = tk.Label(mini, text="", bg=WARNA, fg="#ffffff", font=HURUF, anchor="e", justify="left")
+label.pack(expand=True, fill="both", padx=3)
+label2 = tk.Label(mini, text="", bg=WARNA, fg="#ffffff", font=HURUF, anchor="e", justify="left")
+label2.pack(expand=True, fill="both", padx=3)
+daftar = []                       # [(atas, bawah), ...] dari lama ke baru
+posisi = {"x_kanan": 0, "y": 0, "tinggi": 44}
 
 # ---------- Status koneksi: hanya muncul saat kursor di atas strip ----------
 status = f"Terhubung ke {ip}"
@@ -136,7 +142,20 @@ def taruh_mini():
     tb = lh - bwh
     if tb < 30:
         tb, bwh = 44, lh - 44
-    mini.geometry(f"{MINI_LEBAR}x{tb}+{lw - GESER - MINI_LEBAR}+{bwh}")
+    posisi.update(x_kanan=lw - GESER, y=bwh, tinggi=tb)
+    atur_lebar(MINI_LEBAR)
+
+def atur_lebar(lebar):
+    """Lebar strip mengikuti isi; tepi kanan tetap di tempat."""
+    mini.geometry(f"{lebar}x{posisi['tinggi']}+{posisi['x_kanan'] - lebar}+{posisi['y']}")
+
+def susun(kolom):
+    atas = bawah = ""
+    for a, b in kolom:
+        w = max(len(a), len(b))
+        atas += a.ljust(w) + " "
+        bawah += b.ljust(w) + " "
+    return atas.rstrip(), bawah.rstrip()
 
 def tampil(teks):
     layar.config(state="normal")
@@ -144,9 +163,17 @@ def tampil(teks):
     layar.see("end")
     layar.config(state="disabled")
     isi = teks[4:].strip() if teks.startswith("Bos:") else teks
-    atas, _, bawah = isi.partition(" ")
+    a, _, b = isi.partition(" ")
+    daftar.append((a, b.strip()))
+    while True:                               # buang pesan tertua kalau tidak muat
+        atas, bawah = susun(daftar)
+        lebar = max(HURUF.measure(atas), HURUF.measure(bawah)) + 10
+        if lebar <= MAKS_LEBAR or len(daftar) == 1:
+            break
+        daftar.pop(0)
     label.config(text=atas)
-    label2.config(text=bawah.strip())
+    label2.config(text=bawah)
+    atur_lebar(max(MINI_LEBAR, min(lebar, MAKS_LEBAR)))
 
 def terlihat():
     return root.state() != "withdrawn"
@@ -242,7 +269,28 @@ def terima():
                 continue
 
 hitung = 0
+LOG = os.path.join(FOLDER, "chat_error.log")
+
+def catat_error():
+    import traceback
+    try:
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + traceback.format_exc() + "\n")
+    except OSError:
+        pass
+
 def putaran():
+    try:
+        langkah()
+    except Exception:
+        catat_error()
+    try:
+        if root.winfo_exists():
+            root.after(100, putaran)
+    except tk.TclError:
+        pass
+
+def langkah():
     global hitung, status
     while not perintah.empty():
         perintah.get()()
@@ -256,12 +304,12 @@ def putaran():
             mini.configure(highlightbackground=warna, highlightcolor=warna)   # merah = terputus
             continue
         tampil(teks)
-        ikon.icon = IKON_PESAN
+        try: ikon.icon = IKON_PESAN
+        except Exception: catat_error()
     hitung += 1
     if hitung % 10 == 0:                    # jaga strip tetap di atas taskbar
         mini.attributes("-topmost", True)
         mini.lift()
-    root.after(100, putaran)
 
 threading.Thread(target=terima, daemon=True).start()
 ikon.run_detached()
